@@ -1,12 +1,17 @@
 <?php
 session_start();
 include_once("../model/m_usuarios.php");
+// Control 2 - Bloqueo por Anomalias y Monitoreo (Kevin Bryan Parra)
+include_once("../config/security_logger.php");
+include_once("../config/anomaly_blocker.php");
 
 class ControladorUsuarios {
     private $modelo;
+    private $conexion;
     
     public function __construct() {
         global $conexion;
+        $this->conexion = ($conexion instanceof mysqli) ? $conexion : null;
         $this->modelo = new Usuarios($conexion);
     }
     
@@ -24,18 +29,42 @@ class ControladorUsuarios {
     // Procesar inicio de sesión
     public function procesarLogin() {
         if ($_SERVER["REQUEST_METHOD"] == "POST") {
-            $username = isset($_POST["username"]) ? $_POST["username"] : "";
-            $password = isset($_POST["password"]) ? $_POST["password"] : "";
+            $username = isset($_POST["username"]) ? trim((string)$_POST["username"]) : "";
+            $password = isset($_POST["password"]) ? (string)$_POST["password"] : "";
             
             // Validar que los campos no estén vacíos
             if (empty($username) || empty($password)) {
                 return ["error" => "Por favor, complete todos los campos."];
+            }
+
+            // Control 2: verificar si la cuenta o la IP se encuentran bloqueadas por anomalias
+            $estadoBloqueo = ab_verificar_bloqueo($this->conexion, $username);
+            if ($estadoBloqueo['bloqueado']) {
+                sec_registrar_alerta(
+                    SEC_EVT_ACCOUNT_LOCKED,
+                    $username,
+                    [
+                        'accion'      => 'intento_sobre_bloqueo_activo',
+                        'motivo'      => $estadoBloqueo['motivo'],
+                        'retry_after' => $estadoBloqueo['retry_after'],
+                    ]
+                );
+                return ab_construir_respuesta_bloqueo(
+                    $estadoBloqueo['retry_after'],
+                    $estadoBloqueo['motivo'] ?? 'cuenta'
+                );
             }
             
             // Autenticar usuario
             $resultado = $this->modelo->autenticar($username, $password);
             
             if (isset($resultado["success"])) {
+                // Control 2: reiniciar contador de fallos y registrar acceso legitimo
+                ab_reiniciar_intentos($this->conexion, $username);
+                if (session_status() === PHP_SESSION_ACTIVE) {
+                    @session_regenerate_id(true);
+                }
+
                 // Iniciar sesión
                 $_SESSION['usuario_id'] = $resultado['usuario']['id'];
                 $_SESSION['nombre'] = $resultado['usuario']['nombre'];
@@ -58,7 +87,30 @@ class ControladorUsuarios {
                 
                 return ["success" => "Inicio de sesión exitoso.", "redirect" => $redirect];
             } else {
-                return $resultado; // Devolver error
+                // Cuenta desactivada administrativamente: registrar sin alterar umbral de fuerza bruta
+                if (isset($resultado['error']) && stripos($resultado['error'], 'desactivada') !== false) {
+                    sec_registrar_evento(
+                        SEC_EVT_LOGIN_FAIL,
+                        $username,
+                        ['razon' => 'cuenta_desactivada'],
+                        'WARNING'
+                    );
+                    return $resultado;
+                }
+
+                // Control 2: contabilizar fallo consecutivo y bloquear si llega al umbral (5 fallos -> 15 min)
+                $fallo = ab_registrar_fallo($this->conexion, $username, $resultado['error'] ?? 'credenciales_invalidas');
+                if ($fallo['bloqueado']) {
+                    return ab_construir_respuesta_bloqueo(
+                        $fallo['retry_after'],
+                        $fallo['motivo'] ?? 'cuenta'
+                    );
+                }
+
+                return [
+                    "error"              => "Usuario o contraseña incorrectos. Intentos restantes: " . $fallo['restantes'] . ".",
+                    "intentos_restantes" => $fallo['restantes'],
+                ];
             }
         }
         
@@ -291,6 +343,44 @@ class ControladorUsuarios {
             return ["error" => "Usuario no autenticado."];
         }
     }
+
+    // Obtener registros recientes de seguridad (solo admin)
+    public function obtenerLogsSeguridad() {
+        if (!$this->esAdmin()) {
+            if (!headers_sent()) {
+                http_response_code(403);
+            }
+            return ["error" => "No tiene permisos para realizar esta acción."];
+        }
+
+        $limite = isset($_GET["limit"]) ? max(1, min(200, (int)$_GET["limit"])) : 50;
+        $evento = isset($_GET["event"]) && $_GET["event"] !== "" ? (string)$_GET["event"] : null;
+
+        return ["logs" => sec_leer_eventos($limite, $evento)];
+    }
+
+    // Desbloquear manualmente una cuenta (solo admin)
+    public function desbloquearCuenta() {
+        if ($_SERVER["REQUEST_METHOD"] !== "POST") {
+            return ["error" => "Método no permitido."];
+        }
+        if (!$this->esAdmin()) {
+            if (!headers_sent()) {
+                http_response_code(403);
+            }
+            return ["error" => "No tiene permisos para realizar esta acción."];
+        }
+
+        $username = isset($_POST["username"]) ? trim((string)$_POST["username"]) : "";
+        if ($username === "") {
+            return ["error" => "Debe indicar el nombre de usuario a desbloquear."];
+        }
+
+        $actor = $_SESSION['username'] ?? 'admin';
+        ab_desbloquear_cuenta($this->conexion, $username, $actor);
+
+        return ["success" => "Cuenta desbloqueada exitosamente."];
+    }
 }
 
 // Crear instancia del controlador
@@ -360,6 +450,14 @@ switch ($accion) {
         } else {
             echo json_encode(["logged_in" => false]);
         }
+        break;
+
+    case "security_logs":
+        echo json_encode($controladorUsuarios->obtenerLogsSeguridad());
+        break;
+
+    case "unlock_account":
+        echo json_encode($controladorUsuarios->desbloquearCuenta());
         break;
         
     default:

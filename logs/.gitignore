@@ -1,0 +1,3 @@
+# Evita subir registros de ejecucion local al repositorio;
+# mantiene protegida la carpeta con .htaccess.
+*.log

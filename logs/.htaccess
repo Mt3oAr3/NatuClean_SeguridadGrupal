@@ -1,0 +1,13 @@
+# Control 2 - Bloqueo por Anomalias y Monitoreo (Kevin Bryan Parra)
+# Los archivos de registro de seguridad nunca deben ser accesibles via HTTP.
+
+<IfModule mod_authz_core.c>
+    # Apache 2.4+
+    Require all denied
+</IfModule>
+
+<IfModule !mod_authz_core.c>
+    # Apache 2.2
+    Order allow,deny
+    Deny from all
+</IfModule>
