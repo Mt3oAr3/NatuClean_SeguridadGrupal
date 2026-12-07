@@ -187,6 +187,17 @@ Endpoints de interés para el Tema 4:
 - **Login:** `POST controller/c_usuarios.php?action=login` (campos `username`, `password`).
 - **Endpoint costoso:** `GET controller/c_reportes.php?action=reporte_ventas&periodo=mensual&preview=1` (consultas agregadas + generación de PDF con gráficos; requiere sesión de administrador).
 
+### 5.1 Limitación de tasa aplicada (Control 1)
+
+Los siguientes endpoints responden `HTTP 429 Too Many Requests` con cabecera `Retry-After` al superar su umbral. Detalle completo en [`docs/controles/control_01_rate_limiting.md`](docs/controles/control_01_rate_limiting.md).
+
+| Endpoint | Ámbito | Límite |
+| --- | --- | --- |
+| `c_usuarios.php?action=login` | IP y `username` | 5 / minuto |
+| `c_productos.php?action=obtener_todos` | IP | 30 / minuto |
+| `c_reportes.php?action=reporte_ventas` | IP y `usuario_id` | 5 / minuto |
+| `model/m_login.php` (legado) | IP | 3 / minuto, y `HTTP 403` al acceso directo |
+
 ---
 
 ## 6. Problemas conocidos de la versión base (`v1.0-vulnerable`)
@@ -195,11 +206,11 @@ Estado verificado sobre el código actual antes de aplicar controles. Sirve de i
 
 | # | Problema | Ubicación | Efecto |
 | --- | --- | --- | --- |
-| 1 | Login sin límite de intentos ni bloqueo | `controller/c_usuarios.php` (`procesarLogin`) | 30 intentos fallidos consecutivos responden HTTP 200; fuerza bruta y saturación sin restricción. |
+| 1 | ~~Login sin límite de intentos ni bloqueo~~ **(mitigado — Control 1)** | `controller/c_usuarios.php` (`procesarLogin`) | 30 intentos fallidos consecutivos respondían HTTP 200. Ahora el sexto intento del minuto recibe HTTP 429 + `Retry-After`. |
 | 2 | Falta la tabla `tbl_recargas` en el volcado | `database/natuclean (1).sql` | El módulo de recargas no funciona en una instalación limpia. |
 | 3 | Clase `Conexion` inexistente | `model/m_recargas.php`, línea 8 | *Fatal error* en todas las acciones de `c_recargas.php`. |
 | 4 | Librería FPDF no incluida | `model/m_reportes.php`, línea 2 | Reportes con HTTP 500 si no se sigue el paso 3.5. |
-| 5 | Login legado por GET | `model/m_login.php` | Credenciales en la URL y en los logs de Apache; no se usa desde el frontend. |
+| 5 | ~~Login legado por GET~~ **(mitigado — Control 1)** | `model/m_login.php` | Exponía credenciales en la URL y en los logs de Apache. Ahora responde HTTP 403 al acceso directo y `model/.htaccess` niega la carpeta completa. |
 | 6 | Conexión como `root` sin contraseña | `config/c_conexion.php` | Privilegios excesivos; no apto para los scripts de respaldo. |
 | 7 | `c_carrito.php` apunta a tablas inexistentes (`carrito`, `productos`, `categorias`) | `model/m_carrito.php` | Sin efecto en la interfaz: el carrito real vive en `localStorage` del navegador. |
 | 8 | Datos semilla con correos con formato real | `database/natuclean (1).sql` | Deben reemplazarse por datos ficticios (requisito de la guía). |
@@ -251,7 +262,7 @@ git checkout main            # regresar a la versión actual
 | Alejandro Rivadeneira | Coordinador / Auditor | `README.md`, `docs/01_arquitectura.md` |
 | Andrea Monserrath Vinueza | Auditora de riesgos | `docs/02_stride_riesgos.md`, `docs/diagramas/stride.drawio` |
 | Mateo Alexander Arévalo | Pentester (Fases 1 y 3) | `tests/jmeter/linea_base.jmx`, `tests/jmeter/post_controles.jmx` |
-| Jairo Jhoel Ramirez | Desarrollo backend (rate limiting) | `src/middlewares/rateLimiter.*` |
+| Jairo Jhoel Ramirez | Desarrollo backend (rate limiting) | `config/rate_limiter.php`, `database/rate_limits.sql`, `docs/controles/control_01_rate_limiting.md` |
 | Kevin Bryan Parra | Desarrollo backend (bloqueo y monitoreo) | `src/middlewares/anomalyBlocker.*`, `src/utils/securityLogger.*` |
 | Emily Anahi Zurita | Desarrollo frontend | `src/components/RateLimitAlert.*`, vistas de login/estado |
 | Victor Hugo Benavides | Infraestructura y continuidad (BD) | `scripts/backup_db.sh`, `scripts/restore_db.sh`, `docs/04_plan_contingencia.md` |

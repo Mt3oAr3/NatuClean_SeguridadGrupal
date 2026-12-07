@@ -1,5 +1,7 @@
 <?php
 session_start();
+// Control 1 - Rate Limiting (Jairo Jhoel Ramirez)
+include_once("../config/rate_limiter.php");
 include_once("../model/m_reportes.php");
 
 class ControladorReportes {
@@ -136,6 +138,11 @@ switch ($accion) {
         break;
         
     case "reporte_ventas":
+        // Control 1: endpoint costoso (agregados + PDF), 5 por minuto.
+        rl_aplicar_ip("reportes_ip");
+        if (isset($_SESSION["usuario_id"])) {
+            rl_aplicar("reportes_usuario", (string)$_SESSION["usuario_id"]);
+        }
         $controladorReportes->generarReporteVentas();
         break;
         

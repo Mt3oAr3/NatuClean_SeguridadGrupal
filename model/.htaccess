@@ -1,0 +1,15 @@
+# Control 1 - Rate Limiting (Jairo Jhoel Ramirez)
+# Los archivos de la capa de modelo se incluyen desde los controladores
+# mediante el sistema de archivos; nunca deben solicitarse por HTTP.
+# Esto bloquea el acceso directo a /model/m_login.php y al resto de modelos.
+
+<IfModule mod_authz_core.c>
+    # Apache 2.4+
+    Require all denied
+</IfModule>
+
+<IfModule !mod_authz_core.c>
+    # Apache 2.2
+    Order allow,deny
+    Deny from all
+</IfModule>

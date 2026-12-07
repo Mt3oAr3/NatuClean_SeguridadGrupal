@@ -1,5 +1,7 @@
 <?php
 session_start();
+// Control 1 - Rate Limiting (Jairo Jhoel Ramirez)
+include_once("../config/rate_limiter.php");
 include_once("../model/m_usuarios.php");
 // Control 2 - Bloqueo por Anomalias y Monitoreo (Kevin Bryan Parra)
 include_once("../config/security_logger.php");
@@ -391,6 +393,12 @@ $accion = isset($_GET["action"]) ? $_GET["action"] : "";
 
 switch ($accion) {
     case "login":
+        // Control 1: limite de 5 intentos por minuto, por IP y por usuario.
+        rl_aplicar_ip("login_ip");
+        $usuario_intento = isset($_POST["username"]) ? (string)$_POST["username"] : "";
+        if ($usuario_intento !== "") {
+            rl_aplicar("login_usuario", $usuario_intento);
+        }
         $resultado = $controladorUsuarios->procesarLogin();
         echo json_encode($resultado);
         break;

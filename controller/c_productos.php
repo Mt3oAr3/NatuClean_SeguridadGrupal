@@ -1,5 +1,7 @@
 <?php
 session_start();
+// Control 1 - Rate Limiting (Jairo Jhoel Ramirez)
+include_once("../config/rate_limiter.php");
 include_once("../model/m_productos.php");
 
 class ControladorProductos {
@@ -352,6 +354,8 @@ $accion = isset($_GET["action"]) ? $_GET["action"] : "";
 
 switch ($accion) {
     case "obtener_todos":
+        // Control 1: endpoint costoso, 30 consultas por minuto por IP.
+        rl_aplicar_ip("catalogo_ip");
         $productos = $controladorProductos->obtenerTodos();
         echo json_encode($productos);
         break;
